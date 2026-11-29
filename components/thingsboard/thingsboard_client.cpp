@@ -814,6 +814,11 @@ void ThingsBoardComponent::on_mqtt_auth_failure_() {
       this->mqtt_client_->disconnect();
     }
     this->provision_device_();
+  } else if (this->keep_token_on_auth_failure_) {
+    ESP_LOGW(TAG, "No provisioning credentials; keeping stored token");
+    if (this->mqtt_client_) {
+      this->mqtt_client_->disconnect();
+    }
   } else {
     ESP_LOGW(TAG, "No provisioning credentials available, cannot re-provision");
     ESP_LOGW(TAG, "Clearing stored device token");
@@ -940,6 +945,8 @@ void ThingsBoardComponent::process_bootstrap_() {
       // dispatch_attribute_response routes the result. Built unconditionally
       // -- skip only if there's neither an OTA bridge nor any command key.
       std::vector<std::string> keys = this->control_iterator_.get_command_keys();
+      keys.insert(keys.end(), this->snapshot_keys_.begin(),
+                  this->snapshot_keys_.end());
       if (this->ota_transport_ != nullptr) {
         static const char *const OTA_KEYS[] = {
             "fw_title",       "fw_version",       "fw_size", "fw_checksum",
@@ -1040,6 +1047,8 @@ void ThingsBoardComponent::dispatch_shared_attributes(
   this->shared_attributes_trigger_.trigger(attributes);
   this->control_iterator_.handle_shared_attributes(attributes);
   this->maybe_advertise_ota_(attributes);
+  for (auto &listener : this->shared_attributes_listeners_)
+    listener(attributes, false);
 }
 
 void ThingsBoardComponent::maybe_advertise_ota_(
@@ -1104,6 +1113,9 @@ void ThingsBoardComponent::dispatch_attribute_response(
   // reboot. handle_shared_attributes is a no-op for any key that lacks a
   // registered handler, so fw_*/sw_* pass through harmlessly.
   this->control_iterator_.handle_shared_attributes(attributes);
+
+  for (auto &listener : this->shared_attributes_listeners_)
+    listener(attributes, true);
 }
 
 void ThingsBoardComponent::dispatch_provision_response(
@@ -2116,11 +2128,10 @@ bool ThingsBoardComponent::claim_device(const std::string &secret_key,
     return false;
   }
 
-  this->claim_device_(secret_key, duration_ms);
-  return true;
+  return this->claim_device_(secret_key, duration_ms);
 }
 
-void ThingsBoardComponent::claim_device_(const std::string &secret_key,
+bool ThingsBoardComponent::claim_device_(const std::string &secret_key,
                                          uint32_t duration_ms) {
   // Per https://thingsboard.io/docs/reference/mqtt-api/#claiming-devices both
   // fields are optional; when omitted TB uses defaults.
@@ -2142,6 +2153,7 @@ void ThingsBoardComponent::claim_device_(const std::string &secret_key,
   } else {
     ESP_LOGE(TAG, "Failed to send device claim request");
   }
+  return success;
 }
 
 bool ThingsBoardComponent::send_rpc_request(const std::string &method,

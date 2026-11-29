@@ -164,8 +164,30 @@ public:
   // Persist token to NVS and adopt at runtime.
   void set_device_token_persistent(const std::string &token);
 
+  // True when the claim request was handed to the transport.
   bool claim_device(const std::string &secret_key = "",
                     uint32_t duration_ms = 0);
+
+  bool has_provisioning_credentials() const {
+    return !provisioning_key_.empty() && !provisioning_secret_.empty();
+  }
+
+  // Fired for pushed shared attributes (snapshot=false) and for the
+  // connect-time attribute snapshot (snapshot=true).
+  using SharedAttributesListener = std::function<void(
+      const std::map<std::string, std::string> &attributes, bool snapshot)>;
+  void add_shared_attributes_listener(SharedAttributesListener listener) {
+    shared_attributes_listeners_.push_back(std::move(listener));
+  }
+  // Extra shared keys requested in the connect-time snapshot.
+  void add_snapshot_key(const std::string &key) {
+    snapshot_keys_.push_back(key);
+  }
+  // Keep the stored token when the broker rejects it and there are no
+  // provisioning credentials to replace it.
+  void set_keep_token_on_auth_failure(bool keep) {
+    keep_token_on_auth_failure_ = keep;
+  }
 
   bool send_rpc_request(const std::string &method, const std::string &params);
 
@@ -402,6 +424,10 @@ protected:
 
   std::string claim_secret_key_;
   uint32_t claim_duration_ms_{0};
+
+  std::vector<SharedAttributesListener> shared_attributes_listeners_;
+  std::vector<std::string> snapshot_keys_;
+  bool keep_token_on_auth_failure_{false};
 
   bool provisioned_{false};
   bool setup_called_{false};
@@ -646,7 +672,7 @@ protected:
   void send_error_status_(const std::string &message,
                           const std::string &error_code = "");
 
-  void claim_device_(const std::string &secret_key, uint32_t duration_ms);
+  bool claim_device_(const std::string &secret_key, uint32_t duration_ms);
 
   uint32_t rpc_request_counter_{0};
   uint32_t attribute_request_counter_{0};
